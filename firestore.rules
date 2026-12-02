@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function validUserProfile(data) {
+      return data.keys().hasAll([
+          'name', 'email', 'phone', 'medicalHistory', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'email', 'phone', 'medicalHistory', 'createdAt'
+        ])
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 100
+        && data.email is string
+        && data.email == request.auth.token.email
+        && data.phone is string
+        && data.phone.size() <= 30
+        && data.medicalHistory is string
+        && data.medicalHistory.size() <= 5000
+        && data.createdAt is timestamp;
+    }
+
+    function validDoctorReference(data) {
+      let doctorPath = /databases/$(database)/documents/doctors/$(data.doctorId);
+      return exists(doctorPath)
+        && data.doctorName == get(doctorPath).data.name
+        && data.specialization == get(doctorPath).data.specialization
+        && data.hospital == get(doctorPath).data.hospital
+        && data.fee == get(doctorPath).data.fee
+        && get(doctorPath).data.slots.hasAny([data.time])
+        && get(doctorPath).data.modes.hasAny([data.mode]);
+    }
+
+    function validAppointment(data) {
+      return data.keys().hasAll([
+          'userId', 'doctorId', 'doctorName', 'specialization', 'hospital',
+          'fee', 'date', 'time', 'mode', 'reason', 'status', 'reminderId',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'doctorId', 'doctorName', 'specialization', 'hospital',
+          'fee', 'date', 'time', 'mode', 'reason', 'status', 'reminderId',
+          'createdAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.doctorId is string
+        && data.doctorName is string
+        && data.specialization is string
+        && data.hospital is string
+        && data.fee is number
+        && data.date is string
+        && data.date.size() == 10
+        && data.time is string
+        && data.mode is string
+        && data.reason is string
+        && data.reason.size() >= 5
+        && data.reason.size() <= 1000
+        && data.status in ['confirmed', 'cancelled']
+        && (data.reminderId == null || data.reminderId is string)
+        && data.createdAt is int
+        && validDoctorReference(data);
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && validUserProfile(request.resource.data);
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'phone', 'medicalHistory'])
+        && validUserProfile(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /doctors/{doctorId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /appointments/{appointmentId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.status == 'confirmed'
+        && validAppointment(request.resource.data);
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'doctorId', 'doctorName', 'specialization', 'hospital', 'fee',
+          'date', 'time', 'mode', 'reason', 'status', 'reminderId'
+        ])
+        && validAppointment(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
